@@ -1,0 +1,1271 @@
+<!doctype html>
+<html lang="zh-TW"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>CueMark Playground</title>
+<style>
+body{font-family:system-ui,"Noto Sans TC",sans-serif;margin:0;background:#faf7fb;color:#26202a}
+header{background:linear-gradient(120deg,#8b5cf6,#ec4899);color:#fff;padding:18px 24px}
+header h1{margin:0;font-size:26px} header p{margin:4px 0 0;opacity:.92}
+main{display:grid;grid-template-columns:1fr 1fr;gap:16px;padding:16px;max-width:1280px;margin:0 auto}
+@media(max-width:820px){main{grid-template-columns:1fr}}
+.card{background:#fff;border:1px solid #eadff0;border-radius:16px;padding:16px;box-shadow:0 4px 18px rgba(139,92,246,.08)}
+.card h2{margin:0 0 10px;font-size:15px;color:#8b5cf6}
+textarea{width:100%;min-height:380px;box-sizing:border-box;border:1px solid #e5d5f2;border-radius:12px;padding:12px;font:14px/1.7 ui-monospace,Menlo,Consolas,monospace}
+select{padding:7px 10px;border-radius:999px;border:1px solid #e5d5f2;margin:0 6px 10px 0;background:#fff}
+pre{white-space:pre-wrap;background:#1f2937;color:#e5e7eb;border-radius:12px;padding:14px;font-size:12.5px;max-height:420px;overflow:auto}
+.warn{color:#dc2626;font-weight:700;min-height:1.4em}
+.bubble{border:1px solid #eee;border-radius:18px;padding:18px;background:#fff}
+</style></head><body>
+<header><h1>CueMark Playground</h1><p>寫得樸素，送得華麗 — 左邊打字，右邊即時排版（HTML / LINE 純文字 / LINE Flex JSON）</p></header>
+<main>
+<section class="card"><h2>原稿（Enter 換行，空一行分段）</h2>
+<div><select id="theme"></select><select id="scale"></select><select id="sample"></select></div>
+<textarea id="src"></textarea><div class="warn" id="warn"></div></section>
+<section>
+<div class="card"><h2>HTML 排版</h2><div class="bubble" id="preview"></div></div>
+<div class="card" style="margin-top:16px"><h2>LINE 純文字降級</h2><pre id="plain"></pre></div>
+<div class="card" style="margin-top:16px"><h2>LINE Flex JSON</h2><pre id="flex"></pre></div>
+</section></main>
+<script>
+// CueMark alias registry.
+// Every concept has a canonical English name; aliases in 24 languages map to it.
+// The parser accepts ALL languages simultaneously, so mixed writing works.
+
+const RTL_LANGS = new Set(["ar", "he", "fa", "ur"]);
+
+const DIRECTIVES = {
+  theme: ["theme", "主題", "主题", "テーマ", "테마", "chủ đề", "ธีม", "tema", "thème", "thema", "السمة", "ערכה", "قالب", "thème", "موضوع", "tēma", "mandhari", "jigo", "àkòrí", "ገጽታ"],
+  scale: ["scale", "比例", "比率", "비율", "tỉ lệ", "อัตราส่วน", "skala", "escala", "échelle", "skala", "المقياس", "קנה מידה", "مقیاس", "ölçek", "پیمانہ", "kipimo", "ma'auni", "ìwọ̀n", "ሚዛን"],
+  font: ["font", "字體", "字体", "フォント", "글꼴", "phông chữ", "ฟอนต์", "huruf", "fuente", "police", "schrift", "الخط", "גופן", "قلم", "yazı tipi", "فونٹ", "fonti", "rubutu", "ìwé", "ቅርጸ-ቁምፊ"],
+  "title-font": ["title-font", "標題字體", "标题字体", "見出しフォント", "제목글꼴", "phông tiêu đề", "ฟอนต์หัวข้อ", "huruf judul", "fuente-título", "police-titre", "titelschrift", "خط-العنوان", "גופן-כותרת", "قلم-تیتر", "başlık-yazı tipi", "عنوان-فونٹ", "fonti-kichwa", "rubutun-take", "ìwé-àkòrí", "የርዕስ-ቅርጸ-ቁምፊ"],
+  lang: ["lang", "語言", "语言", "言語", "언어", "ngôn ngữ", "ภาษา", "bahasa", "idioma", "langue", "sprache", "اللغة", "שפה", "زبان", "dil", "lugha", "harshe", "èdè", "ቋንቋ"],
+  layout: ["layout", "版式", "レイアウト", "레이아웃", "bố cục", "เลย์เอาต์", "tata letak", "diseño", "mise en page", "التصميم", "פריסה", "چیدمان", "düzen", "ترتیب", "mpangilio", "tsari", "ìṣètò", "አቀማመጥ"],
+  spacing: ["spacing", "段距", "行間", "간격", "khoảng cách", "ระยะห่าง", "jarak", "espaciado", "espacement", "abstand", "المسافة", "מרווח", "فاصله", "aralık", "فاصلہ", "nafasi", "tazara", "ààyè", "ርቀት"],
+};
+
+const BLOCKS = {
+  center: ["center", "置中", "居中", "中央", "가운데", "giữa", "จัดกลาง", "tengah", "centro", "centre", "mitte", "الوسط", "מרכז", "وسط", "orta", "درمیان", "katikati", "tsakiya", "àárín", "መሃል"],
+  right: ["right", "靠右", "右寄せ", "오른쪽", "phải", "ชิดขวา", "kanan", "derecha", "droite", "rechts", "اليمين", "ימין", "راست", "sağ", "دائیں", "kulia", "dama", "ọ̀tún", "ቀኝ"],
+  lead: ["lead", "導言", "导语", "リード", "리드", "mở đầu", "บทนำ", "pembuka", "entradilla", "chapô", "vorspann", "المقدمة", "פתיח", "مقدمه", "giriş", "تعارف", "utangulizi", "gabatarwa", "ìfáàrà", "መግቢያ"],
+  dropcap: ["dropcap", "首字放大", "ドロップキャップ", "첫글자", "chữ đầu lớn", "ตัวอักษรแรกใหญ่", "huruf awal besar", "letra capital", "lettrine", "initial", "الحرف الأول الكبير", "אות ראשונה גדולה", "حرف اول بزرگ", "büyük baş harf", "پہلا بڑا حرف", "herufi ya kwanza kubwa", "babban harafin farko", "lẹ́tà àkọ́kọ́ ńlá", "የመጀመሪያ ትልቅ ፊደል"],
+  columns: ["columns", "兩欄", "两栏", "二段", "두단", "hai cột", "สองคอลัมน์", "dua kolom", "dos columnas", "deux colonnes", "zwei spalten", "عمودان", "שני טורים", "دو ستون", "iki sütun", "دو کالم", "safu mbili", "ginshiƙai biyu", "ọ̀wọ́n méjì", "ሁለት አምድ"],
+  card: ["card", "卡片", "カード", "카드", "thẻ", "การ์ด", "kartu", "tarjeta", "carte", "karte", "بطاقة", "כרטיס", "کارت", "kart", "کارڈ", "kadi", "kati", "káàdì", "ካርድ"],
+  fold: ["fold", "摺疊", "折叠", "折りたたみ", "접기", "gấp", "พับ", "lipat", "desplegable", "dépliant", "aufklappbar", "قابل للطي", "מתקפל", "تاشو", "katlanır", "تہہ دار", "inayokunjwa", "mai naɗewa", "tí a lè ṣẹ́po", "የሚታጠፍ"],
+  timeline: ["timeline", "時間軸", "时间轴", "タイムライン", "타임라인", "dòng thời gian", "ไทม์ไลน์", "linimasa", "línea de tiempo", "chronologie", "zeitstrahl", "الخط الزمني", "ציר זמן", "خط زمان", "zaman çizelgesi", "ٹائم لائن", "mstari wa wakati", "layin lokaci", "ìlà àkókò", "የጊዜ መስመር"],
+  vertical: ["vertical", "直書", "竖排", "縦書き", "세로쓰기", "dọc", "แนวตั้ง", "vertikal", "verticale", "عمودي", "אנכי", "عمودی", "dikey", "عمودی", "wima", "tsaye", "ìdúró", "ቀጥ ያለ"],
+  warn: ["warn", "warning", "警告", "注意", "주의", "경고", "cảnh báo", "เตือน", "peringatan", "aviso", "alerte", "warnung", "تحذير", "אזהרה", "هشدار", "uyarı", "تنبیہ", "tahadhari", "gargadi", "ìkìlọ̀", "ማስጠንቅቂያ"],
+  note: ["note", "備註", "备注", "lưu ý", "หมายเหตุ", "catatan", "nota", "hinweis", "ملاحظة", "הערה", "نکته", "not", "نوٹ", "kumbuka", "lura", "àkíyèsí", "ማስታወሻ"],
+  success: ["success", "成功", "성공", "thành công", "สำเร็จ", "berhasil", "éxito", "succès", "erfolg", "نجاح", "הצלחה", "موفقیت", "başarı", "کامیابی", "mafanikio", "nasara", "àṣeyọrí", "ስኬት"],
+  danger: ["danger", "危險", "危险", "危険", "위험", "nguy hiểm", "อันตราย", "bahaya", "peligro", "danger", "gefahr", "خطر", "סכנה", "خطر", "tehlike", "خطرہ", "hatari", "haɗari", "ewu", "አደጋ"],
+  tip: ["tip", "小撇步", "提示", "ヒント", "팁", "mẹo", "เคล็ดลับ", "tips", "consejo", "astuce", "tipp", "نصيحة", "טיפ", "نکته", "ipucu", "مشورہ", "kidokezo", "shawara", "ìmọ̀ràn", "ምክር"],
+};
+
+// Semantic key-value lines: concept -> { emoji, aliases }
+const KV = {
+  time: { emoji: "📅", aliases: ["time", "date", "時間", "日期", "日時", "시간", "날짜", "thời gian", "เวลา", "waktu", "hora", "fecha", "heure", "uhrzeit", "datum", "الوقت", "التاريخ", "זמן", "תאריך", "زمان", "تاریخ", "saat", "tarih", "وقت", "تاریخ", "muda", "tarehe", "lokaci", "kwanan wata", "àkókò", "ọjọ́", "ጊዜ", "ቀን", "masa", "tempus", "ora", "ώρα", "ημερομηνία"] },
+  place: { emoji: "📍", aliases: ["place", "address", "地點", "地址", "場所", "住所", "장소", "주소", "địa điểm", "สถานที่", "tempat", "lugar", "lieu", "ort", "المكان", "מקום", "مکان", "yer", "جگہ", "mahali", "wuri", "ibi", "ቦታ", "locus", "luogo", "μέρος", "τοποθεσία"] },
+  amount: { emoji: "💰", aliases: ["amount", "price", "金額", "價格", "価格", "금액", "가격", "số tiền", "จำนวนเงิน", "ราคา", "jumlah", "harga", "importe", "precio", "montant", "prix", "betrag", "preis", "المبلغ", "السعر", "סכום", "מחיר", "مبلغ", "قیمت", "tutar", "fiyat", "رقم", "قیمت", "kiasi", "bei", "adadi", "farashi", "iye", "owó", "መጠን", "ዋጋ", "summa", "pretium", "importo", "prezzo", "ποσό", "τιμή"] },
+  phone: { emoji: "📞", aliases: ["phone", "電話", "电话", "전화", "điện thoại", "โทรศัพท์", "telepon", "teléfono", "téléphone", "telefon", "الهاتف", "טלפון", "تلفن", "فون", "simu", "waya", "fóònù", "ስልክ", "telephonum", "τηλέφωνο"] },
+  customer: { emoji: "👤", aliases: ["customer", "name", "顧客", "姓名", "お客様", "名前", "고객", "이름", "khách hàng", "ลูกค้า", "pelanggan", "cliente", "cliente", "kunde", "kundin", "العميلة", "العميل", "לקוחה", "לקוח", "مشتری", "müşteri", "گاہک", "mteja", "abokin ciniki", "oníbàárà", "ደንበኛ", "cliens", "πελάτισσα", "πελάτης"] },
+  service: { emoji: "💇", aliases: ["service", "項目", "服務", "项目", "服务", "メニュー", "항목", "서비스", "dịch vụ", "บริการ", "layanan", "servicio", "prestation", "leistung", "الخدمة", "שירות", "خدمت", "hizmet", "خدمت", "huduma", "hidima", "iṣẹ́", "አገልግሎት", "perkhidmatan", "ministerium", "servizio", "υπηρεσία"] },
+  stylist: { emoji: "✂️", aliases: ["stylist", "設計師", "设计师", "スタイリスト", "디자이너", "nhà tạo mẫu", "ช่างผม", "penata rambut", "estilista", "coiffeur", "friseur", "المصففة", "מעצבת", "آرایشگر", "kuaför", "ماہر", "msusi", "mai gyaran gashi", "onírun", "አስተካካይ"] },
+  reminder: { emoji: "🔔", aliases: ["reminder", "提醒", "リマインダー", "알림", "nhắc nhở", "เตือนความจำ", "pengingat", "recordatorio", "rappel", "erinnerung", "تذكير", "תזכורת", "یادآوری", "hatırlatma", "یاد دہانی", "kikumbusho", "tunatarwa", "ìrántí", "ማስታወሻ"] },
+  offer: { emoji: "🎁", aliases: ["offer", "優惠", "优惠", "特典", "혜택", "ưu đãi", "โปรโมชัน", "promo", "oferta", "offre", "angebot", "عرض", "מבצע", "پیشنهاد", "teklif", "پیشکش", "ofa", "tayi", "ìfilọ́lẹ̀", "ቅናሽ"] },
+  progress: { emoji: "📊", aliases: ["progress", "進度", "进度", "進捗", "진행률", "tiến độ", "ความคืบหน้า", "kemajuan", "progreso", "progrès", "fortschritt", "التقدم", "התקדמות", "پیشرفت", "ilerleme", "پیش رفت", "maendeleo", "ci gaba", "ìtẹ̀síwájú", "ሂደት"] },
+};
+
+const BUTTON = ["button", "按鈕", "按钮", "ボタン", "버튼", "nút", "ปุ่ม", "tombol", "botón", "bouton", "الزر", "زر", "כפתור", "دکمه", "düğme", "buton", "بٹن", "kitufe", "maɓalli", "bọ́tìnì", "ቁልፍ", "butang", "globulus", "pulsante", "κουμπί"];
+
+const COLORS = {
+  red: ["red", "紅", "红", "赤", "빨강", "đỏ", "แดง", "merah", "rojo", "rouge", "rot", "أحمر", "אדום", "قرمز", "kırmızı", "سرخ", "nyekundu", "ja", "pupa", "ቀይ", "ruber", "rosso", "κόκκινο"],
+  orange: ["orange", "橙", "橙色", "オレンジ", "주황", "cam", "ส้ม", "oranye", "naranja", "برتقالي", "כתום", "نارنجی", "turuncu", "نارنجی", "machungwa", "lemu", "ọsàn", "ብርቱካን", "aurantius", "arancione", "πορτοκαλί"],
+  gold: ["gold", "金", "金色", "ゴールド", "금", "vàng", "ทอง", "emas", "dorado", "doré", "ذهبي", "זהב", "طلایی", "altın", "سنہرا", "dhahabu", "zinariya", "wúrà", "ወርቃማ", "aureus", "oro", "χρυσό"],
+  yellow: ["yellow", "黃", "黄", "黄色", "노랑", "vàng", "เหลือง", "kuning", "amarillo", "jaune", "gelb", "أصفر", "צהוב", "زرد", "sarı", "پیلا", "njano", "rawaya", "àwọ̀ òfèé", "ቢጫ", "flavus", "giallo", "κίτρινο"],
+  green: ["green", "綠", "绿", "緑", "초록", "xanh lá", "เขียว", "hijau", "verde", "vert", "grün", "أخضر", "ירוק", "سبز", "yeşil", "سبز", "kijani", "kore", "ewé", "አረንጓዴ", "viridis", "πράσινο"],
+  blue: ["blue", "藍", "蓝", "青", "파랑", "xanh dương", "น้ำเงิน", "biru", "azul", "bleu", "blau", "أزرق", "כחול", "آبی", "mavi", "نیلا", "búlúù", "ሰማያዊ", "caeruleus", "μπλε"],
+  purple: ["purple", "紫", "紫色", "보라", "tím", "ม่วง", "ungu", "morado", "violet", "بنفسجي", "סגול", "بنفش", "mor", "جامنی", "zambarau", "shunayya", "pọ́pù", "ሐምራዊ", "purpureus", "viola", "μωβ"],
+  pink: ["pink", "粉", "粉紅", "粉红", "ピンク", "분홍", "hồng", "ชมพู", "merah muda", "rosa", "rose", "وردي", "ורוד", "صورتی", "pembe", "گلابی", "waridi", "ruwan hoda", "pínkì", "ሮዝ", "roseus", "ροζ"],
+  gray: ["gray", "grey", "灰", "灰色", "グレー", "회색", "xám", "เทา", "abu-abu", "gris", "grau", "رمادي", "אפור", "خاکستری", "gri", "سرمئی", "kijivu", "toka", "grẹ́ẹ̀", "ግራጫ", "griseus", "grigio", "γκρι"],
+  black: ["black", "黑", "黑色", "黒", "검정", "đen", "ดำ", "hitam", "negro", "noir", "schwarz", "أسود", "שחור", "مشکی", "siyah", "کالا", "nyeusi", "baƙi", "dúdú", "ጥቁር", "niger", "nero", "μαύρο"],
+  white: ["white", "白", "白色", "白", "흰색", "trắng", "ขาว", "putih", "blanco", "blanc", "weiß", "أبيض", "לבן", "سفید", "beyaz", "سفید", "nyeupe", "fari", "funfun", "ነጭ", "albus", "bianco", "λευκό"],
+  brown: ["brown", "咖啡", "棕", "茶色", "갈색", "nâu", "น้ำตาล", "cokelat", "marrón", "marron", "braun", "بني", "חום", "قهوه‌ای", "kahverengi", "بھورا", "kahawia", "ƙasa", "búrẹ́dì", "ቡናማ", "marrone", "καφέ"],
+};
+
+const COLOR_HEX = {
+  red: "#dc2626", orange: "#ea580c", gold: "#b45309", yellow: "#ca8a04",
+  green: "#16a34a", blue: "#2563eb", purple: "#9333ea", pink: "#db2777",
+  gray: "#6b7280", black: "#111827", white: "#ffffff", brown: "#92400e",
+};
+
+const FONTS = {
+  sans: ["sans", "黑體", "黑体", "ゴシック", "고딕", "sans-serif"],
+  serif: ["serif", "明體", "明朝体", "명조", "宋体", "có chân", "มีเชิง", "مزخرف", "סריף", "سریف", "سیریف", "με πατούρες"],
+  round: ["round", "圓體", "圆体", "丸ゴシック", "둥근", "tròn", "กลม", "bulat", "redonda", "ronde", "مستدير", "עגול", "گرد", "yuvarlak", "گول", "duara", "zagaye", "yíyíká", "ክብ", "tondo", "στρογγυλό"],
+  hand: ["hand", "手寫", "手写", "手書き", "손글씨", "viết tay", "ลายมือ", "tulisan tangan", "manuscrita", "manuscrite", "handschrift", "يدوي", "כתב יד", "دست‌نویس", "el yazısı", "ہاتھ کی لکھائی", "mwandiko wa mkono", "rubutun hannu", "ìkọwọ́", "የእጅ ጽሑፍ", "manoscritto", "χειρόγραφο"],
+  mono: ["mono", "等寬", "等宽", "等幅", "고정폭", "đơn cách", "โมโน", "أحادي", "מונו", "مونو", "μονό"],
+};
+
+const FONT_STACKS = {
+  sans: '"Noto Sans TC","Noto Sans JP","Noto Sans KR","Noto Sans Thai","Noto Sans Arabic","Noto Sans Hebrew","PingFang TC","Microsoft JhengHei",system-ui,sans-serif',
+  serif: '"Noto Serif TC","Noto Serif JP","Noto Serif KR","Songti TC","PMingLiU",serif',
+  round: '"GenJyuuGothic","Noto Sans TC","PingFang TC",system-ui,sans-serif',
+  hand: '"DFKai-SB","KaiTi","Noto Serif TC",cursive',
+  mono: 'ui-monospace,Menlo,Consolas,"Noto Sans Mono",monospace',
+};
+
+const SIZES = {
+  xsmall: ["xsmall", "特小", "极小", "極小", "아주 작게"],
+  small: ["small", "小", "小さく", "작게", "nhỏ", "เล็ก", "kecil", "pequeno", "pequeño", "petit", "klein", "صغير", "קטן", "کوچک", "küçük", "چھوٹا", "ndogo", "ƙarami", "kékeré", "ትንሽ", "parvus", "piccolo", "μικρό"],
+  large: ["large", "大", "大きく", "크게", "lớn", "ใหญ่", "besar", "grande", "grand", "groß", "كبير", "גדול", "بزرگ", "büyük", "بڑا", "kubwa", "babba", "ńlá", "ትልቅ", "magnus", "μεγάλο"],
+  xlarge: ["xlarge", "特大", "極大", "특대", "rất lớn", "ใหญ่มาก", "sangat besar", "muy grande", "très grand", "sehr groß", "كبير جدًا", "ענק", "خیلی بزرگ", "çok büyük", "بہت بڑا", "kubwa sana", "babba sosai", "ńlá gan-an", "በጣም ትልቅ", "maximus", "grandissimo", "τεράστιο"],
+};
+
+const EFFECTS = {
+  gradient: ["gradient", "漸層", "渐变", "グラデーション", "그라데이션", "chuyển màu", "ไล่สี", "gradasi", "degradado", "dégradé", "verlauf", "تدرج", "מעבר צבע", "گرادیان", "degrade", "تدریجی رنگ", "mwinuko wa rangi", "canjin launi", "ìyípadà àwọ̀", "የቀለም ሽግግር", "gradatio", "sfumatura", "διαβάθμιση", "kecerunan"],
+  rainbow: ["rainbow", "彩虹", "虹", "무지개", "cầu vồng", "รุ้ง", "pelangi", "arcoíris", "arc-en-ciel", "regenbogen", "قوس قزح", "קשת", "رنگین‌کمان", "gökkuşağı", "دھنک", "upinde wa mvua", "bakan gizo", "òṣùmàrè", "ቀስተ ደመና", "arcobaleno", "ουράνιο τόξο"],
+  shadow: ["shadow", "陰影", "阴影", "影", "그림자", "bóng", "เงา", "bayangan", "sombra", "ombre", "schatten", "ظل", "צל", "سایه", "gölge", "سایہ", "kivuli", "inuwa", "òjìji", "ጥላ", "ombra", "σκιά"],
+  glow: ["glow", "發光", "发光", "光る", "빛남", "phát sáng", "เรืองแสง", "bercahaya", "brillo", "lueur", "leuchten", "توهج", "זוהר", "درخشش", "parlama", "چمک", "mng'ao", "haske", "ìtànṣán", "ብርሃን", "bagliore", "λάμψη"],
+  bold: ["bold", "粗", "粗體", "太字", "굵게"],
+  italic: ["italic", "斜", "斜體", "斜体", "기울임"],
+  underline: ["underline", "底線", "底线", "下線", "밑줄"],
+};
+
+// Template variable aliases: localized display name -> canonical key
+const VAR_ALIASES = {
+  "顧客姓名": "customer_name", "顾客姓名": "customer_name", "お客様名": "customer_name", "고객이름": "customer_name",
+  "預約時間": "booking_time", "预约时间": "booking_time", "予約時間": "booking_time", "예약시간": "booking_time",
+  "金額": "amount", "金额": "amount", "金額欄": "amount",
+  "設計師": "stylist_name", "设计师": "stylist_name",
+  "項目": "service_name", "项目": "service_name",
+  "店名": "shop_name", "店家名稱": "shop_name",
+  "優惠碼": "coupon_code", "优惠码": "coupon_code",
+};
+
+function invert(table) {
+  const map = new Map();
+  for (const [canonical, aliases] of Object.entries(table)) {
+    if (!map.has(canonical.toLowerCase())) map.set(canonical.toLowerCase(), canonical);
+    for (const a of aliases) { const k = String(a).toLowerCase(); if (!map.has(k)) map.set(k, canonical); }
+  }
+  return map;
+}
+
+const directiveMap = invert(DIRECTIVES);
+const blockMap = invert(BLOCKS);
+const colorMap = invert(COLORS);
+const fontMap = invert(FONTS);
+const sizeMap = invert(SIZES);
+const effectMap = invert(EFFECTS);
+const buttonSet = new Set(BUTTON.map((s) => s.toLowerCase()));
+
+const kvMap = (() => {
+  const map = new Map();
+  for (const [concept, { emoji, aliases }] of Object.entries(KV)) {
+    map.set(concept.toLowerCase(), { concept, emoji });
+    for (const a of aliases) map.set(String(a).toLowerCase(), { concept, emoji });
+  }
+  return map;
+})();
+
+function lookup(map, word) {
+  if (!word) return undefined;
+  return map.get(String(word).trim().toLowerCase());
+}
+
+// CueMark themes: color system x size ratio, freely combinable.
+// 12 color systems aligned with BookCue theme names.
+
+const THEMES = {
+  rose:     { primary: "#e11d63", accent: "#8b5cf6", soft: "#fdf2f8", text: "#3f2430", names: ["rose", "玫瑰", "ローズ", "로즈", "hồng", "กุหลาบ", "mawar", "rosa", "وردي", "ורד", "رز", "gül", "گلاب", "waridi", "fure", "rósì", "ሮዝ", "τριαντάφυλλο"] },
+  ocean:    { primary: "#0284c7", accent: "#06b6d4", soft: "#f0f9ff", text: "#1e3a4c", names: ["ocean", "海洋", "바다", "đại dương", "มหาสมุทร", "samudra", "océano", "océan", "ozean", "محيط", "אוקיינוס", "اقیانوس", "okyanus", "سمندر", "bahari", "teku", "òkun", "ውቅያኖስ"] },
+  forest:   { primary: "#15803d", accent: "#65a30d", soft: "#f0fdf4", text: "#1f3a26", names: ["forest", "森林", "숲", "rừng", "ป่า", "hutan", "bosque", "forêt", "wald", "غابة", "יער", "جنگل", "orman", "جنگل", "msitu", "daji", "igbó", "ጫካ"] },
+  sunset:   { primary: "#ea580c", accent: "#db2777", soft: "#fff7ed", text: "#4a2a1a", names: ["sunset", "夕陽", "夕阳", "노을", "hoàng hôn", "พระอาทิตย์ตก", "senja", "atardecer", "coucher de soleil", "sonnenuntergang", "غروب", "שקיעה", "غروب", "gün batımı", "غروب", "machweo", "faɗuwar rana", "ìwọ̀ oòrùn", "ምሽት"] },
+  pink:     { primary: "#ec4899", accent: "#f472b6", soft: "#fdf2f8", text: "#4a2438", names: ["pink", "粉紅", "粉红", "ピンク", "분홍", "hồng", "ชมพู", "merah muda", "rosa", "rose", "وردي", "ורוד", "صورتی", "pembe", "گلابی", "waridi", "ruwan hoda", "pínkì", "ሮዝ"] },
+  gold:     { primary: "#b45309", accent: "#92400e", soft: "#fffbeb", text: "#45300f", names: ["gold", "金奢", "금", "vàng", "ทอง", "emas", "dorado", "doré", "ذهبي", "זהב", "طلایی", "altın", "سنہرا", "dhahabu", "zinariya", "wúrà", "ወርቃማ"] },
+  lake:     { primary: "#0d9488", accent: "#14b8a6", soft: "#f0fdfa", text: "#173f3a", names: ["lake", "湖水", "호수", "hồ", "ทะเลสาบ", "danau", "lago", "lac", "see", "بحيرة", "אגם", "دریاچه", "göl", "جھیل", "ziwa", "tafki", "adágún", "ሐይቅ"] },
+  night:    { primary: "#6366f1", accent: "#a855f7", soft: "#eef2ff", text: "#26264a", dark: true, names: ["night", "夜幕", "밤", "đêm", "กลางคืน", "malam", "noche", "nuit", "nacht", "ليل", "לילה", "شب", "gece", "رات", "usiku", "dare", "alẹ́", "ሌሊት"] },
+  coral:    { primary: "#f43f5e", accent: "#fb923c", soft: "#fff1f2", text: "#4c222b", names: ["coral", "珊瑚", "산호", "san hô", "ปะการัง", "karang", "مرجان", "אלמוג", "مرجان", "mercan", "مونگا", "matumbawe", "murjani", "ìyùn", "ኮራል"] },
+  lavender: { primary: "#7c3aed", accent: "#c084fc", soft: "#faf5ff", text: "#35244d", names: ["lavender", "薰衣草", "라벤더", "oải hương", "ลาเวนเดอร์", "lavendel", "lavanda", "lavande", "خزامى", "לבנדר", "اسطوخودوس", "lavanta", "لیونڈر", "lavenda", "labanda", "lafẹ́ndà", "ላቬንደር"] },
+  mono:     { primary: "#111827", accent: "#6b7280", soft: "#f9fafb", text: "#111827", names: ["mono", "黑白", "흑백", "đen trắng", "ขาวดำ", "hitam putih", "blanco y negro", "noir et blanc", "schwarz-weiß", "أسود وأبيض", "שחור לבן", "سیاه و سفید", "siyah beyaz", "سیاہ سفید", "nyeusi na nyeupe", "baƙi da fari", "dúdú àti funfun", "ጥቁር እና ነጭ"] },
+  sakura:   { primary: "#f472b6", accent: "#fda4af", soft: "#fff5f7", text: "#4d2a38", names: ["sakura", "櫻花", "樱花", "桜", "벚꽃", "hoa anh đào", "ซากุระ", "bunga sakura", "flor de cerezo", "fleur de cerisier", "kirschblüte", "زهر الكرز", "פריחת דובדבן", "شکوفه گیلاس", "kiraz çiçeği", "چیری کا پھول", "ua la sakura", "furen ceri", "òdòdó ṣẹ́rì", "የቸሪ አበባ"] },
+};
+
+const SCALES = {
+  compact:  { ratio: 1.20, base: 15, names: ["compact", "緊湊", "紧凑", "詰める", "촘촘", "gọn", "กะทัดรัด", "rapat", "compacto", "compact", "kompakt", "مدمج", "צפוף", "فشرده", "sıkı", "تنگ", "finyu", "matse", "dídí", "ጠባብ", "padat", "densus", "συμπαγής"] },
+  standard: { ratio: 1.33, base: 16, names: ["standard", "標準", "标准", "標準", "표준", "chuẩn", "มาตรฐาน", "standar", "estándar", "標準", "قياسي", "רגיל", "استاندارد", "standart", "معیاری", "kawaida", "daidai", "déédé", "መደበኛ"] },
+  magazine: { ratio: 1.50, base: 16, names: ["magazine", "雜誌", "杂志", "雑誌", "매거진", "tạp chí", "นิตยสาร", "majalah", "revista", "magazin", "مجلة", "מגזין", "مجله", "dergi", "رسالہ", "gazeti", "mujalla", "ìwé ìròyìn", "መጽሔት", "ephemeris", "περιοδικό"] },
+  poster:   { ratio: 1.75, base: 17, names: ["poster", "海報", "海报", "ポスター", "포스터", "áp phích", "โปสเตอร์", "poster", "cartel", "affiche", "plakat", "ملصق", "פוסטר", "پوستر", "afiş", "پوسٹر", "bango", "fosta", "póstà", "ፖስተር"] },
+  senior:   { ratio: 1.25, base: 19, names: ["senior", "長輩", "长辈", "シニア", "시니어", "người cao tuổi", "ผู้สูงอายุ", "lansia", "mayores", "aînés", "senioren", "كبار السن", "מבוגרים", "سالمندان", "yaşlılar", "بزرگ", "wazee", "tsofaffi", "àgbà", "አረጋውያን"] },
+};
+
+const PRESETS = {
+  "玫瑰雜誌": { theme: "rose", scale: "magazine" },
+  "海洋清爽": { theme: "ocean", scale: "standard" },
+  "金奢海報": { theme: "gold", scale: "poster" },
+  "櫻花粉嫩": { theme: "sakura", scale: "standard" },
+  "黑白專業": { theme: "mono", scale: "compact" },
+  "夜幕深色": { theme: "night", scale: "standard" },
+  "長輩友善": { theme: "forest", scale: "senior" },
+  "兒童歡樂": { theme: "coral", scale: "poster" },
+};
+
+function invertThemes(table) {
+  const map = new Map();
+  for (const [canonical, def] of Object.entries(table)) {
+    if (!map.has(canonical.toLowerCase())) map.set(canonical.toLowerCase(), canonical);
+    for (const n of def.names || []) { const k = String(n).toLowerCase(); if (!map.has(k)) map.set(k, canonical); }
+  }
+  return map;
+}
+const themeMap = invertThemes(THEMES);
+const scaleMap = invertThemes(SCALES);
+
+function resolveTheme(themeName, scaleName, custom) {
+  const tKey = themeMap.get(String(themeName || "rose").trim().toLowerCase()) || "rose";
+  let sKey = scaleMap.get(String(scaleName || "standard").trim().toLowerCase());
+  let ratio;
+  if (!sKey && scaleName && !Number.isNaN(parseFloat(scaleName))) {
+    ratio = Math.min(2.2, Math.max(1.05, parseFloat(scaleName)));
+    sKey = "custom";
+  } else {
+    sKey = sKey || "standard";
+    ratio = SCALES[sKey].ratio;
+  }
+  const base = sKey === "custom" ? 16 : SCALES[sKey].base;
+  const theme = { ...THEMES[tKey], ...(custom || {}) };
+  const sizes = {
+    xsmall: Math.round(base / ratio),
+    small: Math.round(base / Math.sqrt(ratio)),
+    body: base,
+    large: Math.round(base * ratio),
+    xlarge: Math.round(base * ratio * ratio),
+    title: Math.round(base * ratio * ratio * 1.15),
+  };
+  return {
+    name: tKey, scaleName: sKey, ratio, base, sizes,
+    primary: theme.primary, accent: theme.accent, soft: theme.soft,
+    text: theme.text, dark: !!theme.dark,
+    gradient: `linear-gradient(90deg, ${theme.primary}, ${theme.accent})`,
+    spacing: { paragraph: Math.round(base * (ratio - 0.55)), lineHeight: 1.55 + (ratio - 1.2) * 0.35 },
+  };
+}
+
+// Inline parsing: **bold**, *italic*, ==style:text==, ==highlight==,
+// ``code``, [button:label](url|postback:x), [text](url), {{variable}}, ~~strike~~
+
+
+const TOKEN_SRC = "(\\{\\{[^}]+\\}\\})|(==.+?==)|(\\*\\*.+?\\*\\*)|(~~.+?~~)|(\\*[^*\\n]+?\\*)|(``.+?``)|(`[^`\\n]+?`)|\\[([^\\]]+)\\]\\(([^)\\s]+)\\)";
+
+function parseStyleSpec(spec) {
+  // "紅+明體+特大" | "bg:黃" | "紫>粉" | "漸層" | "bg漸層"
+  const style = { colors: [], font: null, size: null, effects: [], bg: null, gradientPair: null };
+  const parts = String(spec).split("+").map((s) => s.trim()).filter(Boolean);
+  for (let part of parts) {
+    if (part.toLowerCase().startsWith("bg:") || part.startsWith("底:")) {
+      const c = lookup(colorMap, part.slice(3));
+      if (c) style.bg = c;
+      continue;
+    }
+    if (/^(bg漸層|bg渐变|bg-gradient)$/i.test(part)) { style.effects.push("bg-gradient"); continue; }
+    if (part.includes(">")) {
+      const [a, b] = part.split(">").map((s) => lookup(colorMap, s.trim()));
+      if (a && b) { style.gradientPair = [a, b]; continue; }
+    }
+    // shade prefixes: 深紅 / 淺粉 / 淡粉 / dark-red / light-pink and localized variants
+    let shade = null;
+    let rest = part;
+    const shadeMatch = part.match(/^(深|淺|浅|淡|濃い|薄い|진한|연한|dark-|light-|sombre |clair |dunkel|hell|oscuro |claro |scuro |chiaro |σκούρο |ανοιχτό |غامق |فاتح |כהה |בהיר |تیره |روشن |koyu |açık |گہرا |ہلکا |iliyokolea |nyepesi |mai duhu |mai haske |dídú |fífẹ́ |ጠቆር ያለ |ቀላል )\s*(.+)$/);
+    if (shadeMatch) {
+      shade = /深|濃|진한|dark|sombre|dunkel|oscuro|scuro|σκούρο|غامق|כהה|تیره|koyu|گہرا|iliyokolea|duhu|dídú|ጠቆር/.test(shadeMatch[1]) ? "dark" : "light";
+      rest = shadeMatch[2];
+    }
+    const color = lookup(colorMap, rest);
+    if (color) { style.colors.push({ color, shade }); continue; }
+    const font = lookup(fontMap, part);
+    if (font) { style.font = font; continue; }
+    const size = lookup(sizeMap, part);
+    if (size) { style.size = size; continue; }
+    const effect = lookup(effectMap, part);
+    if (effect) { style.effects.push(effect); continue; }
+    if (/^(主色|primary|テーマ色|주색|màu chính|สีหลัก|warna utama|color principal|couleur principale|hauptfarbe|اللون الرئيسي|צבע ראשי|رنگ اصلی|ana renk|مرکزی رنگ)$/i.test(part)) {
+      style.colors.push({ color: "primary", shade: null }); continue;
+    }
+    if (/^(成功|success|성공|thành công|สำเร็จ|berhasil|éxito|succès|erfolg|نجاح|הצלחה|موفقیت|başarı|کامیابی|mafanikio|nasara|àṣeyọrí|ስኬት)$/i.test(part)) {
+      style.colors.push({ color: "green", shade: null }); continue;
+    }
+    if (/^(警告|warn|주의|cảnh báo|เตือน|peringatan|aviso|alerte|warnung|تحذير|אזהרה|هشدار|uyarı|تنبیہ|tahadhari|gargadi|ìkìlọ̀|ማስጠንቅቂያ)$/i.test(part)) {
+      style.colors.push({ color: "gold", shade: null }); continue;
+    }
+    if (/^(危險|危险|danger|위험|nguy hiểm|อันตราย|bahaya|peligro|gefahr|خطر|סכנה|خطر|tehlike|خطرہ|hatari|haɗari|ewu|አደጋ)$/i.test(part)) {
+      style.colors.push({ color: "red", shade: null }); continue;
+    }
+    style.unknown = [...(style.unknown || []), part];
+  }
+  return style;
+}
+
+function parseInline(text, ctx = {}) {
+  const vars = ctx.vars || {};
+  const warnings = ctx.warnings || [];
+  const nodes = [];
+  let last = 0;
+  let m;
+  const TOKEN = new RegExp(TOKEN_SRC, "g"); // per-call: recursion must not share lastIndex
+  const pushText = (t) => { if (t) nodes.push({ type: "text", text: t }); };
+  while ((m = TOKEN.exec(text)) !== null) {
+    pushText(text.slice(last, m.index));
+    const [full, variable, styled, bold, strike, italic, code2, code1, linkText, linkUrl] = m;
+    if (variable) {
+      const rawName = variable.slice(2, -2).trim();
+      const key = VAR_ALIASES[rawName] || rawName;
+      if (Object.prototype.hasOwnProperty.call(vars, key)) {
+        nodes.push({ type: "text", text: String(vars[key]) });
+      } else if (Object.prototype.hasOwnProperty.call(vars, rawName)) {
+        nodes.push({ type: "text", text: String(vars[rawName]) });
+      } else {
+        warnings.push({ code: "unresolved-variable", variable: rawName, key });
+        nodes.push({ type: "variable", name: rawName, key, unresolved: true });
+      }
+    } else if (styled) {
+      const inner = styled.slice(2, -2);
+      const colon = inner.indexOf(":");
+      const colonFull = inner.indexOf("：");
+      const idx = colon === -1 ? colonFull : (colonFull === -1 ? colon : Math.min(colon, colonFull));
+      if (idx > 0 && idx <= 40) {
+        const spec = inner.slice(0, idx);
+        const style = parseStyleSpec(spec);
+        if (!style.unknown || style.unknown.length === 0) {
+          nodes.push({ type: "styled", style, children: parseInline(inner.slice(idx + 1), ctx) });
+        } else {
+          nodes.push({ type: "highlight", children: parseInline(inner, ctx) });
+        }
+      } else {
+        nodes.push({ type: "highlight", children: parseInline(inner, ctx) });
+      }
+    } else if (bold) {
+      nodes.push({ type: "bold", children: parseInline(bold.slice(2, -2), ctx) });
+    } else if (strike) {
+      nodes.push({ type: "strike", children: parseInline(strike.slice(2, -2), ctx) });
+    } else if (italic) {
+      nodes.push({ type: "italic", children: parseInline(italic.slice(1, -1), ctx) });
+    } else if (code2 || code1) {
+      const raw = code2 ? code2.slice(2, -2) : code1.slice(1, -1);
+      nodes.push({ type: "code", text: raw.trim() });
+    } else if (linkText !== undefined) {
+      const colonIdx = Math.max(linkText.indexOf(":"), linkText.indexOf("："));
+      const maybeButton = colonIdx > 0 ? linkText.slice(0, colonIdx).trim().toLowerCase() : "";
+      if (buttonSet.has(maybeButton)) {
+        nodes.push({ type: "button", label: linkText.slice(colonIdx + 1).trim(), url: linkUrl });
+      } else {
+        nodes.push({ type: "link", text: linkText, url: linkUrl });
+      }
+    }
+    last = m.index + full.length;
+  }
+  pushText(text.slice(last));
+  return nodes;
+}
+
+function inlinePlain(nodes) {
+  return nodes.map((n) => {
+    switch (n.type) {
+      case "text": return n.text;
+      case "variable": return `{{${n.name}}}`;
+      case "code": return n.text;
+      case "button": return `【${n.label}】${n.url.startsWith("postback:") ? "" : " " + n.url}`;
+      case "link": return `${n.text} ${n.url}`;
+      default: return inlinePlain(n.children || []);
+    }
+  }).join("");
+}
+
+// CueMark parser: source text -> AST.
+// Rule: symbol family decides function; 2 repeats = one paragraph, 3 = a block.
+
+
+
+const FENCE_BLOCKS = {
+  "@@@": "announcement", "%%%": "offer", "$$$": "price-table", "&&&": "columns",
+  ">>>": "quote-card", "!!!": "danger", "???": "faq", "+++": "fold",
+  "^^^": "recommend", "___": "form", "///": "comment", "(((": "whisper",
+  "[[[": "link-list", '"""': "dialogue", "<<<": "history",
+};
+
+const PARA_PREFIX = [
+  ["@@", "announcement"], ["%%", "offer"], ["$$", "price"], ["&&", "side-by-side"],
+  [">>", "pull-quote"], ["!!", "alert"], ["??", "question"], ["++", "fold"],
+  ["^^", "recommend"], ["__", "field"], ["//", "comment"], ["((", "whisper"],
+  ["[[", "link-card"], ['""', "dialogue"], ["<<", "history"],
+  ["**", "star"], ["--", "signoff"], ["||", "spoiler"], ["..", "continued"], [";;", "tags"],
+];
+
+function detectLang(text) {
+  if (/[\u0590-\u05FF]/.test(text)) return "he";
+  if (/[\u0600-\u06FF]/.test(text)) return "ar";
+  if (/[\u0E00-\u0E7F]/.test(text)) return "th";
+  if (/[\u1200-\u137F]/.test(text)) return "am";
+  if (/[\u3040-\u30FF]/.test(text)) return "ja";
+  if (/[\uAC00-\uD7AF]/.test(text)) return "ko";
+  if (/[\u4E00-\u9FFF]/.test(text)) return "zh-TW";
+  if (/[\u0370-\u03FF]/.test(text)) return "el";
+  return "en";
+}
+
+function parse(source, options = {}) {
+  const ctx = { vars: options.vars || {}, warnings: [] };
+  const meta = {
+    theme: options.theme || null, scale: options.scale || null,
+    font: options.font || null, titleFont: options.titleFont || null,
+    lang: options.lang || null, layout: null, spacing: null,
+  };
+  const lines = String(source).replace(/\r\n?/g, "\n").split("\n");
+  const children = parseLines(lines, ctx, meta, true);
+  if (!meta.lang) meta.lang = detectLang(source);
+  meta.dir = RTL_LANGS.has(meta.lang) ? "rtl" : "ltr";
+  return { type: "document", meta, children, warnings: ctx.warnings };
+}
+
+function parseLines(lines, ctx, meta, topLevel = false) {
+  const nodes = [];
+  let i = 0;
+  let para = [];
+  const flushPara = () => {
+    if (para.length) {
+      nodes.push({ type: "paragraph", children: parseInline(para.join("\n"), ctx) });
+      para = [];
+    }
+  };
+
+  while (i < lines.length) {
+    const raw = lines[i];
+    const line = raw.trim();
+
+    if (!line) { flushPara(); i++; continue; }
+
+    // Directives: @主題 玫瑰 / @theme rose (only meaningful at top, accepted anywhere)
+    const dirMatch = line.match(/^@([^\s:：]+)\s*[:：]?\s+(.+)$/);
+    if (dirMatch && topLevel) {
+      const key = lookup(directiveMap, dirMatch[1]);
+      if (key) {
+        flushPara();
+        const value = dirMatch[2].trim();
+        if (key === "theme") meta.theme = value;
+        else if (key === "scale") meta.scale = value;
+        else if (key === "font") meta.font = lookup(fontMap, value) || value;
+        else if (key === "title-font") meta.titleFont = lookup(fontMap, value) || value;
+        else if (key === "lang") meta.lang = value;
+        else if (key === "layout") meta.layout = value;
+        else if (key === "spacing") meta.spacing = value;
+        i++; continue;
+      }
+    }
+
+    // Fenced symbol blocks: @@@ ... @@@
+    if (FENCE_BLOCKS[line]) {
+      flushPara();
+      const fence = line;
+      const inner = [];
+      i++;
+      while (i < lines.length && lines[i].trim() !== fence) { inner.push(lines[i]); i++; }
+      i++; // closing fence (or EOF)
+      nodes.push(makeBlock(FENCE_BLOCKS[fence], inner, ctx, meta));
+      continue;
+    }
+
+    // Code fence
+    if (line.startsWith("```")) {
+      flushPara();
+      const inner = [];
+      i++;
+      while (i < lines.length && !lines[i].trim().startsWith("```")) { inner.push(lines[i]); i++; }
+      i++;
+      nodes.push({ type: "code-block", text: inner.join("\n") });
+      continue;
+    }
+
+    // Named blocks: :::兩欄 / :::columns / :::摺疊 標題
+    const blockMatch = line.match(/^:::\s*([^\s]+)?\s*(.*)$/);
+    if (blockMatch && blockMatch[1]) {
+      const kind = lookup(blockMap, blockMatch[1]) || lookup(fontMap, blockMatch[1]);
+      if (kind) {
+        flushPara();
+        const title = blockMatch[2] || null;
+        const inner = [];
+        i++;
+        let depth = 1;
+        while (i < lines.length) {
+          const t = lines[i].trim();
+          if (/^:::\s*\S+/.test(t)) depth++;
+          else if (t === ":::") { depth--; if (depth === 0) break; }
+          inner.push(lines[i]); i++;
+        }
+        i++;
+        nodes.push(makeNamedBlock(kind, title, inner, ctx, meta));
+        continue;
+      }
+    }
+
+    // Whole-block color: ===紅 ... ===
+    const colorBlock = line.match(/^===\s*(\S+)$/);
+    if (colorBlock && colorBlock[1]) {
+      const style = parseStyleSpec(colorBlock[1]);
+      if (!style.unknown) {
+        flushPara();
+        const inner = [];
+        i++;
+        while (i < lines.length && lines[i].trim() !== "===") { inner.push(lines[i]); i++; }
+        i++;
+        nodes.push({ type: "styled-block", style, children: parseLines(inner, ctx, meta) });
+        continue;
+      }
+    }
+
+    // Headings
+    const heading = line.match(/^(#{1,3})\s+(.+)$/);
+    if (heading) {
+      flushPara();
+      nodes.push({ type: "heading", level: heading[1].length, children: parseInline(heading[2], ctx) });
+      i++; continue;
+    }
+
+    // Dividers
+    if (/^(-{3,}|\*{3,}|={3,}|~{3,})$/.test(line)) {
+      flushPara();
+      const kind = line[0] === "-" ? "gradient" : line[0] === "*" ? "dots" : line[0] === "=" ? "section" : "wave";
+      nodes.push({ type: "divider", kind });
+      i++; continue;
+    }
+
+    // Lists (group consecutive)
+    if (/^[-*]\s+/.test(line) || /^\d+[.)]\s+/.test(line)) {
+      flushPara();
+      const ordered = /^\d/.test(line);
+      const items = [];
+      while (i < lines.length) {
+        const t = lines[i].trim();
+        const m = t.match(/^(?:[-*]|\d+[.)])\s+(.*)$/);
+        if (!m) break;
+        let text = m[1];
+        let checked = null;
+        const check = text.match(/^\[([ xX])\]\s*(.*)$/);
+        if (check) { checked = check[1].toLowerCase() === "x"; text = check[2]; }
+        items.push({ checked, children: parseInline(text, ctx) });
+        i++;
+      }
+      nodes.push({ type: "list", ordered, items });
+      continue;
+    }
+
+    // Small note: -# text
+    if (line.startsWith("-#")) {
+      flushPara();
+      nodes.push({ type: "small-note", children: parseInline(line.slice(2).trim(), ctx) });
+      i++; continue;
+    }
+
+    // Paragraph styles: ::置中 text / ::center / ::明體 text
+    const paraStyle = line.match(/^::\s*([^\s]+)\s*(.*)$/);
+    if (paraStyle) {
+      const kind = lookup(blockMap, paraStyle[1]) || lookup(fontMap, paraStyle[1]);
+      if (kind && paraStyle[2]) {
+        flushPara();
+        nodes.push({ type: "styled-paragraph", style: kind, children: parseInline(paraStyle[2], ctx) });
+        i++; continue;
+      }
+    }
+
+    // Whole-paragraph color: ==紅 text
+    const paraColor = line.match(/^==([^\s:=+]+(?:\+[^\s:=+]+)*)\s+(.+)$/);
+    if (paraColor) {
+      const style = parseStyleSpec(paraColor[1]);
+      if (!style.unknown) {
+        flushPara();
+        nodes.push({ type: "styled-paragraph", style: "inline-style", inlineStyle: style, children: parseInline(paraColor[2], ctx) });
+        i++; continue;
+      }
+    }
+
+    // Symbol paragraph prefixes (2 repeats)
+    let matched = false;
+    for (const [prefix, kind] of PARA_PREFIX) {
+      if (line.startsWith(prefix + " ") || line === prefix) {
+        flushPara();
+        const text = line.slice(prefix.length).trim();
+        nodes.push(makeParaNode(kind, text, ctx));
+        i++; matched = true; break;
+      }
+    }
+    if (matched) continue;
+
+    // Single > quote
+    if (line.startsWith("> ")) {
+      flushPara();
+      nodes.push({ type: "quote", children: parseInline(line.slice(2), ctx) });
+      i++; continue;
+    }
+
+    // Semantic KV / callout lines: 時間: ... / 注意: ... / note: ...
+    const kv = line.match(/^([^:：\s]{1,24}(?:\s[^:：]{0,16})?)[:：]\s*(.+)$/);
+    if (kv) {
+      const keyWord = kv[1].trim();
+      const callout = lookup(blockMap, keyWord);
+      if (callout === "warn" || callout === "note" || callout === "success" || callout === "danger" || callout === "tip") {
+        flushPara();
+        nodes.push({ type: "callout", kind: callout, children: parseInline(kv[2], ctx) });
+        i++; continue;
+      }
+      const kvHit = kvMap.get(keyWord.toLowerCase());
+      if (kvHit) {
+        flushPara();
+        nodes.push({
+          type: "kv", concept: kvHit.concept, emoji: kvHit.emoji, label: keyWord,
+          children: parseInline(kv[2], ctx),
+        });
+        i++; continue;
+      }
+      // Q&A pairing labels
+      if (/^(問|问|q|question|質問|질문|câu hỏi|คำถาม|pertanyaan|pregunta|frage|سؤال|שאלה|پرسش|soru|سوال|swali|tambaya|ìbéèrè|ጥያቄ)$/i.test(keyWord)) {
+        flushPara();
+        nodes.push({ type: "question", children: parseInline(kv[2], ctx) });
+        i++; continue;
+      }
+      if (/^(答|a|answer|回答|답변|trả lời|คำตอบ|jawaban|respuesta|réponse|antwort|جواب|תשובה|پاسخ|cevap|جواب|jibu|amsa|ìdáhùn|መልስ)$/i.test(keyWord)) {
+        flushPara();
+        nodes.push({ type: "answer", children: parseInline(kv[2], ctx) });
+        i++; continue;
+      }
+    }
+
+    // Progress: 進度: 82% handled by kv; bare percent line stays paragraph.
+    para.push(line);
+    i++;
+  }
+  flushPara();
+  return nodes;
+}
+
+function makeParaNode(kind, text, ctx) {
+  if (kind === "comment") return { type: "comment", text };
+  if (kind === "side-by-side") {
+    return { type: "side-by-side", cells: text.split("|").map((c) => parseInline(c.trim(), ctx)) };
+  }
+  if (kind === "price") return { type: "price", ...splitPrice(text, ctx) };
+  if (kind === "tags") {
+    return { type: "tags", tags: text.split(/[;；]/).map((t) => t.trim()).filter(Boolean) };
+  }
+  if (kind === "link-card") {
+    const m = text.match(/^(.*?)\s*(https?:\/\/\S+)$/);
+    return { type: "link-card", label: m ? m[1].trim() : text, url: m ? m[2] : null };
+  }
+  if (kind === "field") {
+    const m = text.match(/^([^:：]+)[:：]\s*(.*)$/);
+    return { type: "field", label: m ? m[1].trim() : text, value: m ? m[2].trim() : "" };
+  }
+  return { type: kind, children: parseInline(text, ctx) };
+}
+
+function splitPrice(text, ctx) {
+  // "剪髮 NT$1,000 → NT$800" | "Haircut $25" | "剪髮 800"
+  const arrow = text.split(/\s*(?:→|->|➔)\s*/);
+  const parseOne = (s) => {
+    const m = s.match(/^(.*?)\s*((?:NT\$|HK\$|US\$|R\$|A\$|\$|€|£|¥|₩|฿|₫|₺|₪|₦|RM|Rp|TSh|ر\.س|روپے|تومان|ብር)\s?[\d.,]+|[\d.,]+\s?(?:元|円|원|€|ر\.س|روپے|تومان|ብር|₫|฿))$/);
+    if (!m) return { label: s.trim(), amount: null };
+    return { label: m[1].trim(), amount: m[2].trim() };
+  };
+  if (arrow.length === 2) {
+    const from = parseOne(arrow[0]);
+    const to = parseOne(arrow[1]);
+    return { label: from.label || to.label, original: from.amount, amount: to.amount || arrow[1].trim(), children: parseInline(text, ctx) };
+  }
+  const one = parseOne(text);
+  return { label: one.label, original: null, amount: one.amount, children: parseInline(text, ctx) };
+}
+
+function makeBlock(kind, inner, ctx, meta) {
+  if (kind === "comment") return { type: "comment", text: inner.join("\n") };
+  if (kind === "price-table") {
+    return { type: "price-table", rows: inner.filter((l) => l.trim()).map((l) => splitPrice(l.trim(), ctx)) };
+  }
+  if (kind === "columns") {
+    const cols = [[]];
+    for (const l of inner) {
+      if (l.trim() === "|||") cols.push([]);
+      else cols[cols.length - 1].push(l);
+    }
+    return { type: "columns", columns: cols.map((c) => parseLines(c, ctx, meta)) };
+  }
+  if (kind === "form") {
+    return {
+      type: "form",
+      fields: inner.filter((l) => l.trim()).map((l) => {
+        const m = l.trim().replace(/^__\s*/, "").match(/^([^:：]+)[:：]?\s*(.*)$/);
+        return { label: m ? m[1].trim() : l.trim(), value: m ? m[2].trim() : "" };
+      }),
+    };
+  }
+  return { type: kind, block: true, children: parseLines(inner, ctx, meta) };
+}
+
+function makeNamedBlock(kind, title, inner, ctx, meta) {
+  if (kind === "columns") return { ...makeBlock("columns", inner, ctx, meta), title };
+  if (["serif", "sans", "round", "hand", "mono"].includes(kind)) {
+    return { type: "font-block", font: kind, title, children: parseLines(inner, ctx, meta) };
+  }
+  if (kind === "warn" || kind === "note" || kind === "success" || kind === "danger" || kind === "tip") {
+    return { type: "callout", kind, block: true, title, children: parseLines(inner, ctx, meta) };
+  }
+  return { type: kind, block: true, title, children: parseLines(inner, ctx, meta) };
+}
+
+// HTML renderer: inline styles only, works in chat bubbles, email, webviews.
+
+
+
+function esc(s) {
+  return String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+}
+
+function shade(hex, mode) {
+  const n = parseInt(hex.slice(1), 16);
+  let [r, g, b] = [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  if (mode === "dark") { r = Math.round(r * 0.72); g = Math.round(g * 0.72); b = Math.round(b * 0.72); }
+  if (mode === "light") { r = Math.round(r + (255 - r) * 0.45); g = Math.round(g + (255 - g) * 0.45); b = Math.round(b + (255 - b) * 0.45); }
+  return "#" + [r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("");
+}
+
+function styleCss(style, theme) {
+  const css = [];
+  const first = style.colors && style.colors[0];
+  if (style.gradientPair) {
+    const [a, b] = style.gradientPair.map((c) => COLOR_HEX[c]);
+    css.push(`background:linear-gradient(90deg,${a},${b})`, "-webkit-background-clip:text", "background-clip:text", "color:transparent", "font-weight:800");
+  } else if (style.effects && style.effects.includes("gradient")) {
+    css.push(`background:${theme.gradient}`, "-webkit-background-clip:text", "background-clip:text", "color:transparent", "font-weight:800");
+  } else if (style.effects && style.effects.includes("rainbow")) {
+    css.push("background:linear-gradient(90deg,#ef4444,#f59e0b,#22c55e,#3b82f6,#a855f7)", "-webkit-background-clip:text", "background-clip:text", "color:transparent", "font-weight:800");
+  } else if (first) {
+    const hex = first.color === "primary" ? theme.primary : COLOR_HEX[first.color];
+    css.push(`color:${first.shade ? shade(hex, first.shade) : hex}`, "font-weight:700");
+  }
+  if (style.bg) css.push(`background:${shade(COLOR_HEX[style.bg], "light")}55`, "border-radius:4px", "padding:0 4px");
+  if (style.effects && style.effects.includes("bg-gradient")) {
+    css.push(`background:${theme.gradient}`, "color:#fff", "border-radius:6px", "padding:1px 8px", "font-weight:800");
+  }
+  if (style.font) css.push(`font-family:${FONT_STACKS[style.font]}`);
+  if (style.size) css.push(`font-size:${theme.sizes[style.size]}px`);
+  if (style.effects) {
+    if (style.effects.includes("shadow")) css.push("text-shadow:0 2px 6px rgba(0,0,0,.25)");
+    if (style.effects.includes("glow")) css.push(`text-shadow:0 0 10px ${theme.primary}`);
+    if (style.effects.includes("bold")) css.push("font-weight:800");
+    if (style.effects.includes("italic")) css.push("font-style:italic");
+    if (style.effects.includes("underline")) css.push("text-decoration:underline");
+  }
+  return css.join(";");
+}
+
+function inlineHtml(nodes, theme) {
+  return nodes.map((n) => {
+    switch (n.type) {
+      case "text": return esc(n.text).replace(/\n/g, "<br>");
+      case "variable": return `<span style="color:#dc2626;background:#fef2f2;border:1px dashed #fca5a5;border-radius:4px;padding:0 4px">{{${esc(n.name)}}}</span>`;
+      case "bold": return `<strong>${inlineHtml(n.children, theme)}</strong>`;
+      case "italic": return `<em>${inlineHtml(n.children, theme)}</em>`;
+      case "strike": return `<s>${inlineHtml(n.children, theme)}</s>`;
+      case "highlight": return `<mark style="background:#fde68a;border-radius:3px;padding:0 3px">${inlineHtml(n.children, theme)}</mark>`;
+      case "styled": return `<span style="${styleCss(n.style, theme)}">${inlineHtml(n.children, theme)}</span>`;
+      case "code": return `<code style="font-family:${FONT_STACKS.mono};background:${theme.soft};border:1px dashed ${theme.primary};border-radius:8px;padding:2px 10px;font-weight:800;letter-spacing:.06em">${esc(n.text)}</code>`;
+      case "link": return `<a href="${esc(n.url)}" style="color:${theme.primary};font-weight:700">${esc(n.text)}</a>`;
+      case "button": {
+        const href = n.url.startsWith("postback:") ? "#" : n.url;
+        const data = n.url.startsWith("postback:") ? ` data-postback="${esc(n.url.slice(9))}"` : "";
+        return `<a href="${esc(href)}"${data} style="display:inline-block;background:${theme.gradient};color:#fff;font-weight:800;text-decoration:none;border-radius:999px;padding:9px 22px;margin:4px 4px 4px 0">${esc(n.label)}</a>`;
+      }
+      default: return inlineHtml(n.children || [], theme);
+    }
+  }).join("");
+}
+
+const CALLOUT = {
+  warn: ["⚠️", "#f59e0b", "rgba(245,158,11,.14)"],
+  note: ["⚠️", "#f59e0b", "rgba(245,158,11,.14)"],
+  success: ["✅", "#22c55e", "rgba(34,197,94,.14)"],
+  danger: ["🚨", "#ef4444", "rgba(239,68,68,.14)"],
+  tip: ["💡", "#a855f7", "rgba(168,85,247,.12)"],
+};
+
+function renderHtml(doc, options = {}) {
+  const theme = resolveTheme(options.theme || doc.meta.theme, options.scale || doc.meta.scale, options.customTheme);
+  const bodyFont = FONT_STACKS[doc.meta.font] || FONT_STACKS.sans;
+  const titleFont = FONT_STACKS[doc.meta.titleFont] || bodyFont;
+  const gap = theme.spacing.paragraph;
+  const lh = theme.spacing.lineHeight.toFixed(2);
+  const article = /文章|article|記事|기사/.test(doc.meta.layout || "");
+
+  const block = (node) => {
+    const inner = (kids) => (kids || []).map(block).join("");
+    const inl = (kids) => inlineHtml(kids || [], theme);
+    switch (node.type) {
+      case "comment": return "";
+      case "paragraph":
+        return `<p style="margin:0 0 ${gap}px;${article ? "text-indent:2em;text-align:justify;" : ""}">${inl(node.children)}</p>`;
+      case "heading": {
+        const size = node.level === 1 ? theme.sizes.title : node.level === 2 ? theme.sizes.xlarge : theme.sizes.large;
+        return `<div style="font-family:${titleFont};font-size:${size}px;font-weight:900;line-height:1.3;margin:0 0 ${gap}px;background:${theme.gradient};-webkit-background-clip:text;background-clip:text;color:transparent">${inl(node.children)}</div>`;
+      }
+      case "divider":
+        if (node.kind === "dots") return `<div style="text-align:center;letter-spacing:.6em;color:${theme.primary};margin:${gap}px 0">●●●</div>`;
+        if (node.kind === "section") return `<hr style="border:0;height:4px;border-radius:2px;background:${theme.gradient};margin:${gap}px 0">`;
+        if (node.kind === "wave") return `<div style="text-align:center;color:${theme.accent};margin:${gap}px 0">〜〜〜〜〜</div>`;
+        return `<hr style="border:0;height:2px;border-radius:1px;background:${theme.gradient};opacity:.7;margin:${gap}px 0">`;
+      case "announcement":
+        return `<div style="background:${theme.soft};border:1px solid ${theme.primary}33;border-radius:14px;padding:12px 16px;margin:0 0 ${gap}px;font-weight:800">${node.block ? inner(node.children) : "📣 " + inl(node.children)}</div>`;
+      case "offer":
+        return `<div style="background:${theme.soft};color:${theme.primary};border-radius:14px;padding:12px 16px;margin:0 0 ${gap}px;font-weight:800">${node.block ? inner(node.children) : "🎁 " + inl(node.children)}</div>`;
+      case "alert":
+      case "danger": {
+        const [icon, color, bg] = CALLOUT[node.type === "danger" ? "danger" : "warn"];
+        return `<div style="background:${bg};border-inline-start:4px solid ${color};border-radius:10px;padding:10px 14px;margin:0 0 ${gap}px">${icon} ${node.block ? inner(node.children) : inl(node.children)}</div>`;
+      }
+      case "callout": {
+        const [icon, color, bg] = CALLOUT[node.kind] || CALLOUT.note;
+        return `<div style="background:${bg};border-inline-start:4px solid ${color};border-radius:10px;padding:10px 14px;margin:0 0 ${gap}px">${icon} ${node.title ? `<strong>${esc(node.title)}</strong> ` : ""}${node.block ? inner(node.children) : inl(node.children)}</div>`;
+      }
+      case "pull-quote":
+      case "quote-card":
+        return `<blockquote style="margin:0 0 ${gap}px;padding:6px 0 6px 16px;border-inline-start:4px solid ${theme.primary};font-size:${theme.sizes.large}px;font-weight:700;line-height:1.5">${node.block ? inner(node.children) : inl(node.children)}</blockquote>`;
+      case "quote":
+        return `<blockquote style="margin:0 0 ${gap}px;padding-inline-start:14px;border-inline-start:3px solid #d1d5db;color:#4b5563">${inl(node.children)}</blockquote>`;
+      case "kv": {
+        const pct = node.concept === "progress" && node.children[0] ? parseInt(node.children[0].text) : NaN;
+        const bar = Number.isFinite(pct)
+          ? `<div style="flex:1;background:#e5e7eb;border-radius:999px;height:10px;overflow:hidden"><div style="width:${Math.min(100, pct)}%;height:100%;background:${theme.gradient}"></div></div><strong>${pct}%</strong>`
+          : `<span style="flex:1">${inl(node.children)}</span>`;
+        return `<div style="display:flex;gap:10px;align-items:center;padding:3px 0"><span style="flex:0 0 110px;color:#6b7280">${node.emoji} ${esc(node.label)}</span>${bar}</div>`;
+      }
+      case "price":
+        return priceRow(node, theme);
+      case "price-table":
+        return `<div style="border:1px solid ${theme.primary}33;border-radius:14px;padding:10px 16px;margin:0 0 ${gap}px;background:${theme.soft}">${node.rows.map((r) => priceRow(r, theme)).join("")}</div>`;
+      case "side-by-side":
+        return `<div style="display:flex;gap:10px;margin:0 0 ${gap}px;flex-wrap:wrap">${node.cells.map((c) => `<div style="flex:1;min-width:140px;background:${theme.soft};border-radius:12px;padding:10px 14px;text-align:center;font-weight:700">${inl(c)}</div>`).join("")}</div>`;
+      case "columns":
+        return `<div style="display:flex;gap:16px;margin:0 0 ${gap}px;flex-wrap:wrap">${node.columns.map((c) => `<div style="flex:1;min-width:180px">${inner(c)}</div>`).join("")}</div>`;
+      case "card":
+        return `<div style="border:1px solid #e5e7eb;border-radius:16px;padding:14px 18px;margin:0 0 ${gap}px;box-shadow:0 4px 16px rgba(0,0,0,.06)">${node.title ? `<div style="font-weight:900;margin-bottom:6px">${esc(node.title)}</div>` : ""}${inner(node.children)}</div>`;
+      case "fold":
+        return `<details style="border:1px solid #e5e7eb;border-radius:12px;padding:10px 14px;margin:0 0 ${gap}px"><summary style="cursor:pointer;font-weight:800">${node.title ? esc(node.title) : node.children ? inl(node.children) : "…"}</summary>${node.block ? `<div style="margin-top:8px">${inner(node.children)}</div>` : ""}</details>`;
+      case "timeline":
+        return `<div style="border-inline-start:3px solid ${theme.primary}55;padding-inline-start:18px;margin:0 0 ${gap}px">${inner(node.children)}</div>`;
+      case "vertical":
+        return `<div style="writing-mode:vertical-rl;text-orientation:upright;background:${theme.soft};border-radius:16px;padding:20px 14px;margin:0 0 ${gap}px;max-height:340px;font-family:${FONT_STACKS.serif}">${inner(node.children)}</div>`;
+      case "center":
+        return `<div style="text-align:center;margin:0 0 ${gap}px">${node.block ? inner(node.children) : inl(node.children)}</div>`;
+      case "styled-paragraph": {
+        if (node.style === "inline-style") return `<p style="margin:0 0 ${gap}px;${styleCss(node.inlineStyle, theme)}">${inl(node.children)}</p>`;
+        if (node.style === "center") return `<p style="text-align:center;margin:0 0 ${gap}px">${inl(node.children)}</p>`;
+        if (node.style === "right") return `<p style="text-align:end;margin:0 0 ${gap}px">${inl(node.children)}</p>`;
+        if (node.style === "lead") return `<p style="font-size:${theme.sizes.large}px;line-height:1.75;margin:0 0 ${gap}px">${inl(node.children)}</p>`;
+        if (node.style === "dropcap") {
+          const text = node.children.map((c) => c.text || "").join("");
+          const first = [...text][0] || "";
+          const rest = text.slice(first.length);
+          return `<p style="margin:0 0 ${gap}px"><span style="float:inline-start;font-size:${theme.sizes.title}px;line-height:1;font-weight:900;color:${theme.primary};padding-inline-end:8px;font-family:${FONT_STACKS.serif}">${esc(first)}</span>${esc(rest)}</p>`;
+        }
+        if (FONT_STACKS[node.style]) return `<p style="font-family:${FONT_STACKS[node.style]};margin:0 0 ${gap}px">${inl(node.children)}</p>`;
+        return `<p style="margin:0 0 ${gap}px">${inl(node.children)}</p>`;
+      }
+      case "styled-block":
+        return `<div style="margin:0 0 ${gap}px;${styleCss(node.style, theme)}">${inner(node.children)}</div>`;
+      case "font-block":
+        return `<div style="font-family:${FONT_STACKS[node.font]};margin:0 0 ${gap}px">${inner(node.children)}</div>`;
+      case "small-note":
+        return `<p style="font-size:${theme.sizes.small}px;color:#9ca3af;margin:0 0 ${gap}px">${inl(node.children)}</p>`;
+      case "list":
+        return `<${node.ordered ? "ol" : "ul"} style="margin:0 0 ${gap}px;padding-inline-start:22px">${node.items.map((it) => `<li>${it.checked === null ? "" : it.checked ? "☑ " : "☐ "}${inl(it.children)}</li>`).join("")}</${node.ordered ? "ol" : "ul"}>`;
+      case "question":
+        return `<p style="margin:0 0 4px;font-weight:800">❓ ${inl(node.children)}</p>`;
+      case "answer":
+        return `<p style="margin:0 0 ${gap}px;padding-inline-start:22px">💬 ${inl(node.children)}</p>`;
+      case "faq":
+        return `<div style="margin:0 0 ${gap}px">${inner(node.children)}</div>`;
+      case "recommend":
+        return `<div style="background:${theme.soft};border:1px solid ${theme.accent}55;border-radius:14px;padding:12px 16px;margin:0 0 ${gap}px">⭐ ${node.block ? inner(node.children) : inl(node.children)}</div>`;
+      case "field":
+        return `<div style="display:flex;gap:10px;padding:4px 0"><span style="flex:0 0 110px;color:#6b7280">${esc(node.label)}</span><span style="flex:1;border-bottom:1px dashed #9ca3af;min-height:1.4em">${esc(node.value)}</span></div>`;
+      case "form":
+        return `<div style="border:1px solid #e5e7eb;border-radius:14px;padding:12px 16px;margin:0 0 ${gap}px">${node.fields.map((f) => block({ type: "field", ...f })).join("")}</div>`;
+      case "whisper":
+        return `<p style="font-size:${theme.sizes.small}px;font-style:italic;color:#9ca3af;margin:0 0 ${gap}px">🤫 ${node.block ? inner(node.children) : inl(node.children)}</p>`;
+      case "link-card":
+        return `<a href="${esc(node.url || "#")}" style="display:block;border:1px solid #e5e7eb;border-radius:12px;padding:12px 16px;margin:0 0 ${gap}px;text-decoration:none;color:${theme.text}">🔗 <strong>${esc(node.label)}</strong>${node.url ? `<div style="font-size:${theme.sizes.small}px;color:${theme.primary}">${esc(node.url)}</div>` : ""}</a>`;
+      case "link-list":
+        return `<div style="margin:0 0 ${gap}px">${inner(node.children)}</div>`;
+      case "dialogue":
+        return `<div style="background:#f3f4f6;border-radius:16px 16px 16px 4px;padding:10px 14px;margin:0 0 ${gap}px;max-width:88%">💬 ${node.block ? inner(node.children) : inl(node.children)}</div>`;
+      case "history":
+        return `<p style="color:#6b7280;margin:0 0 ${gap}px">↩️ ${node.block ? inner(node.children) : inl(node.children)}</p>`;
+      case "star":
+        return `<p style="font-weight:800;color:${theme.primary};margin:0 0 ${gap}px">★ ${inl(node.children)}</p>`;
+      case "signoff":
+        return `<p style="text-align:end;color:#6b7280;margin:0 0 ${gap}px">— ${inl(node.children)}</p>`;
+      case "spoiler":
+        return `<details style="margin:0 0 ${gap}px"><summary style="cursor:pointer;color:#6b7280">👀</summary>${inl(node.children)}</details>`;
+      case "continued":
+        return `<p style="color:#9ca3af;margin:0 0 ${gap}px">${inl(node.children)} …</p>`;
+      case "tags":
+        return `<p style="margin:0 0 ${gap}px">${node.tags.map((t) => `<span style="background:${theme.soft};color:${theme.primary};border-radius:999px;padding:2px 12px;margin-inline-end:6px;font-size:${theme.sizes.small}px;font-weight:700">#${esc(t)}</span>`).join("")}</p>`;
+      case "code-block":
+        return `<pre style="font-family:${FONT_STACKS.mono};background:#111827;color:#e5e7eb;border-radius:12px;padding:14px;overflow:auto;margin:0 0 ${gap}px">${esc(node.text)}</pre>`;
+      default:
+        return node.children ? `<div style="margin:0 0 ${gap}px">${node.block ? inner(node.children) : inl(node.children)}</div>` : "";
+    }
+  };
+
+  const body = doc.children.map(block).join("");
+  return `<div dir="${doc.meta.dir}" lang="${esc(doc.meta.lang)}" style="font-family:${bodyFont};font-size:${theme.base}px;line-height:${lh};color:${theme.text};max-width:640px">${body}</div>`;
+}
+
+function priceRow(node, theme) {
+  const amount = node.amount
+    ? `${node.original ? `<s style="color:#9ca3af;margin-inline-end:8px">${esc(node.original)}</s>` : ""}<strong style="color:${theme.primary};font-variant-numeric:tabular-nums">${esc(node.amount)}</strong>`
+    : "";
+  return `<div style="display:flex;justify-content:space-between;gap:14px;padding:4px 0"><span>💰 ${esc(node.label)}</span><span>${amount}</span></div>`;
+}
+
+// Plain-text renderer: graceful degradation with emoji semantics.
+// Comments (// staff notes) are always removed.
+
+
+const CALLOUT_ICON = { warn: "⚠️", note: "⚠️", success: "✅", danger: "🚨", tip: "💡" };
+
+function renderPlain(doc) {
+  const out = [];
+  const walk = (nodes) => nodes.forEach((n) => out.push(...nodeLines(n)));
+  const nodeLines = (node) => {
+    const inl = (kids) => inlinePlain(kids || []);
+    const inner = (kids) => (kids || []).flatMap(nodeLines);
+    switch (node.type) {
+      case "comment": return [];
+      case "paragraph": return [inl(node.children), ""];
+      case "heading": return [`【${inl(node.children)}】`, ""];
+      case "divider": return [node.kind === "dots" ? "・ ・ ・" : node.kind === "wave" ? "〜〜〜〜〜" : "━━━━━━━━━━", ""];
+      case "announcement": return node.block ? ["📣", ...inner(node.children)] : [`📣 ${inl(node.children)}`, ""];
+      case "offer": return node.block ? ["🎁", ...inner(node.children)] : [`🎁 ${inl(node.children)}`, ""];
+      case "alert": return [`⚠️ ${inl(node.children)}`, ""];
+      case "danger": return ["🚨", ...inner(node.children)];
+      case "callout": return [`${CALLOUT_ICON[node.kind] || "ℹ️"} ${node.title ? node.title + " " : ""}${node.block ? "" : inl(node.children)}`, ...(node.block ? inner(node.children) : [""])];
+      case "pull-quote":
+      case "quote-card": return node.block ? inner(node.children) : [`❝${inl(node.children)}❞`, ""];
+      case "quote": return [`「${inl(node.children)}」`, ""];
+      case "kv": return [`${node.emoji} ${node.label}：${inl(node.children)}`];
+      case "price": return [`💰 ${node.label}${node.original ? ` ${node.original} →` : ""}${node.amount ? " " + node.amount : ""}`];
+      case "price-table": return [...node.rows.flatMap((r) => nodeLines({ type: "price", ...r })), ""];
+      case "side-by-side": return [...node.cells.map((c) => `・${inl(c)}`), ""];
+      case "columns": return node.columns.flatMap((c) => [...inner(c), ""]);
+      case "card":
+      case "timeline":
+      case "vertical":
+      case "center":
+      case "font-block":
+      case "styled-block":
+      case "faq":
+      case "link-list": return [...(node.title ? [`【${node.title}】`] : []), ...inner(node.children)];
+      case "fold": return node.block ? [`▸ ${node.title || ""}`, ...inner(node.children)] : [`▸ ${inl(node.children)}`, ""];
+      case "styled-paragraph": return [inl(node.children), ""];
+      case "small-note": return [`※ ${inl(node.children)}`, ""];
+      case "list": return [...node.items.map((it, idx) => `${node.ordered ? `${idx + 1}.` : it.checked === null ? "・" : it.checked ? "☑" : "☐"} ${inl(it.children)}`), ""];
+      case "question": return [`❓ ${inl(node.children)}`];
+      case "answer": return [`💬 ${inl(node.children)}`, ""];
+      case "recommend": return node.block ? ["⭐", ...inner(node.children)] : [`⭐ ${inl(node.children)}`, ""];
+      case "field": return [`${node.label}：${node.value || "＿＿＿＿"}`];
+      case "form": return [...node.fields.flatMap((f) => nodeLines({ type: "field", ...f })), ""];
+      case "whisper": return [`🤫 ${node.block ? "" : inl(node.children)}`, ...(node.block ? inner(node.children) : [""])];
+      case "link-card": return [`🔗 ${node.label}${node.url ? " " + node.url : ""}`, ""];
+      case "dialogue": return node.block ? inner(node.children) : [`💬 ${inl(node.children)}`, ""];
+      case "history": return [`↩️ ${node.block ? "" : inl(node.children)}`, ...(node.block ? inner(node.children) : [""])];
+      case "star": return [`★ ${inl(node.children)}`, ""];
+      case "signoff": return [`— ${inl(node.children)}`, ""];
+      case "spoiler": return [`👀 ${inl(node.children)}`, ""];
+      case "continued": return [`${inl(node.children)} …`, ""];
+      case "tags": return [node.tags.map((t) => `#${t}`).join(" "), ""];
+      case "code-block": return [node.text, ""];
+      default: return node.children ? (node.block ? inner(node.children) : [inl(node.children), ""]) : [];
+    }
+  };
+  walk(doc.children);
+  return out.join("\n").replace(/\n{3,}/g, "\n\n").trim();
+}
+
+// LINE Flex Message renderer: AST -> Flex bubble JSON.
+// Colors/sizes/weights survive; fonts degrade to LINE default (Flex limitation).
+
+
+
+
+const SIZE_MAP = { xsmall: "xs", small: "sm", body: "md", large: "lg", xlarge: "xl", title: "xxl" };
+
+function textComp(text, opts = {}) {
+  return { type: "text", text: text || " ", wrap: true, ...opts };
+}
+
+function inlineToFlexText(nodes, theme) {
+  // Flatten inline to a single text with the dominant style (Flex spans supported)
+  const contents = [];
+  const walk = (kids, style = {}) => {
+    for (const n of kids || []) {
+      if (n.type === "text") contents.push({ type: "span", text: n.text, ...style });
+      else if (n.type === "variable") contents.push({ type: "span", text: `{{${n.name}}}`, color: "#dc2626", weight: "bold" });
+      else if (n.type === "bold") walk(n.children, { ...style, weight: "bold" });
+      else if (n.type === "italic") walk(n.children, { ...style, style: "italic" });
+      else if (n.type === "strike") walk(n.children, { ...style, decoration: "line-through" });
+      else if (n.type === "highlight") walk(n.children, { ...style, backgroundColor: "#fde68a" });
+      else if (n.type === "code") contents.push({ type: "span", text: n.text, weight: "bold", color: theme.primary });
+      else if (n.type === "link") contents.push({ type: "span", text: n.text, color: theme.primary, decoration: "underline" });
+      else if (n.type === "styled") {
+        const s = { ...style };
+        const first = n.style.colors && n.style.colors[0];
+        if (first) s.color = first.color === "primary" ? theme.primary : COLOR_HEX[first.color];
+        if (n.style.effects && (n.style.effects.includes("gradient") || n.style.effects.includes("rainbow"))) s.color = theme.primary;
+        if (n.style.size) s.size = SIZE_MAP[n.style.size];
+        s.weight = "bold";
+        walk(n.children, s);
+      } else if (n.children) walk(n.children, style);
+    }
+  };
+  walk(nodes);
+  if (!contents.length) return textComp(" ");
+  if (contents.length === 1 && !contents[0].color && !contents[0].weight) return textComp(contents[0].text);
+  return { type: "text", wrap: true, contents };
+}
+
+function renderLineFlex(doc, options = {}) {
+  const theme = resolveTheme(options.theme || doc.meta.theme, options.scale || doc.meta.scale, options.customTheme);
+  const body = [];
+  const footerButtons = [];
+
+  const collectButtons = (nodes) => {
+    for (const n of nodes || []) {
+      if (n.type === "button") {
+        footerButtons.push({
+          type: "button", style: "primary", color: theme.primary, height: "sm",
+          action: n.url.startsWith("postback:")
+            ? { type: "postback", label: n.label.slice(0, 20), data: n.url.slice(9), displayText: n.label }
+            : { type: "uri", label: n.label.slice(0, 20), uri: n.url },
+        });
+      }
+      if (n.children) collectButtons(n.children);
+    }
+  };
+  collectButtons(doc.children);
+
+  const push = (node) => {
+    const inl = (kids) => inlineToFlexText(kids, theme);
+    const inner = (kids) => (kids || []).forEach(push);
+    switch (node.type) {
+      case "comment": return;
+      case "paragraph": {
+        // Skip paragraphs that only contain buttons (they live in the footer)
+        const onlyButtons = node.children.every((c) => c.type === "button" || (c.type === "text" && !c.text.trim()));
+        if (!onlyButtons) body.push(inl(node.children));
+        return;
+      }
+      case "heading":
+        body.push({ ...inl(node.children), size: node.level === 1 ? "xxl" : node.level === 2 ? "xl" : "lg", weight: "bold", color: theme.primary });
+        return;
+      case "divider":
+        body.push({ type: "separator", margin: "md", color: node.kind === "section" ? theme.primary : "#e5e7eb" });
+        return;
+      case "announcement":
+        body.push(box(theme.soft, node.block ? collect(node.children) : [textComp("📣 " + inlinePlain(node.children), { weight: "bold" })]));
+        return;
+      case "offer":
+        body.push(box(theme.soft, node.block ? collect(node.children) : [textComp("🎁 " + inlinePlain(node.children), { weight: "bold", color: theme.primary })]));
+        return;
+      case "alert":
+      case "danger":
+      case "callout": {
+        const icon = node.type === "danger" ? "🚨" : node.kind === "success" ? "✅" : node.kind === "tip" ? "💡" : node.kind === "note" ? "⚠️" : "⚠️";
+        const bg = node.type === "danger" ? "#fef2f2" : node.kind === "success" ? "#f0fdf4" : "#fffbeb";
+        body.push(box(bg, node.block ? collect(node.children) : [textComp(`${icon} ${inlinePlain(node.children)}`)]));
+        return;
+      }
+      case "pull-quote":
+      case "quote-card":
+      case "quote":
+        body.push({ ...inl(node.children), size: "lg", weight: "bold" });
+        return;
+      case "kv":
+        body.push({
+          type: "box", layout: "horizontal", spacing: "md",
+          contents: [
+            textComp(`${node.emoji} ${node.label}`, { flex: 2, color: "#6b7280", size: "sm" }),
+            { ...inl(node.children), flex: 5 },
+          ],
+        });
+        return;
+      case "price":
+        body.push(priceBox(node, theme));
+        return;
+      case "price-table":
+        body.push(box(theme.soft, node.rows.map((r) => priceBox(r, theme))));
+        return;
+      case "side-by-side":
+        body.push({
+          type: "box", layout: "horizontal", spacing: "md",
+          contents: node.cells.map((c) => box(theme.soft, [{ ...inl(c), align: "center", weight: "bold" }])),
+        });
+        return;
+      case "columns":
+        body.push({
+          type: "box", layout: "horizontal", spacing: "md",
+          contents: node.columns.map((col) => ({ type: "box", layout: "vertical", flex: 1, contents: collect(col) })),
+        });
+        return;
+      case "card":
+      case "timeline":
+      case "vertical":
+      case "center":
+      case "font-block":
+      case "styled-block":
+      case "faq":
+      case "link-list":
+        if (node.title) body.push(textComp(node.title, { weight: "bold" }));
+        inner(node.children);
+        return;
+      case "fold":
+        if (node.block) { body.push(textComp(`▸ ${node.title || ""}`, { weight: "bold" })); inner(node.children); }
+        else body.push(textComp(`▸ ${inlinePlain(node.children)}`));
+        return;
+      case "styled-paragraph":
+        body.push({
+          ...inl(node.children),
+          ...(node.style === "center" ? { align: "center" } : {}),
+          ...(node.style === "right" ? { align: "end" } : {}),
+          ...(node.style === "lead" ? { size: "lg" } : {}),
+        });
+        return;
+      case "small-note":
+        body.push({ ...inl(node.children), size: "xs", color: "#9ca3af" });
+        return;
+      case "list":
+        node.items.forEach((it, idx) => {
+          body.push(textComp(`${node.ordered ? `${idx + 1}.` : it.checked === null ? "・" : it.checked ? "☑" : "☐"} ${inlinePlain(it.children)}`));
+        });
+        return;
+      case "question":
+        body.push(textComp(`❓ ${inlinePlain(node.children)}`, { weight: "bold" }));
+        return;
+      case "answer":
+        body.push(textComp(`💬 ${inlinePlain(node.children)}`));
+        return;
+      case "recommend":
+        body.push(box(theme.soft, node.block ? collect(node.children) : [textComp(`⭐ ${inlinePlain(node.children)}`, { weight: "bold" })]));
+        return;
+      case "field":
+        body.push(textComp(`${node.label}：${node.value || "＿＿＿＿"}`));
+        return;
+      case "form":
+        node.fields.forEach((f) => body.push(textComp(`${f.label}：${f.value || "＿＿＿＿"}`)));
+        return;
+      case "whisper":
+        body.push({ ...inl(node.children), size: "xs", color: "#9ca3af", style: "italic" });
+        return;
+      case "link-card":
+        body.push({
+          type: "box", layout: "vertical", borderWidth: "1px", borderColor: "#e5e7eb",
+          cornerRadius: "md", paddingAll: "12px",
+          ...(node.url ? { action: { type: "uri", uri: node.url } } : {}),
+          contents: [textComp(`🔗 ${node.label}`, { weight: "bold" }), ...(node.url ? [textComp(node.url, { size: "xs", color: theme.primary })] : [])],
+        });
+        return;
+      case "dialogue":
+        body.push(box("#f3f4f6", node.block ? collect(node.children) : [textComp(`💬 ${inlinePlain(node.children)}`)]));
+        return;
+      case "history":
+        body.push(textComp(`↩️ ${inlinePlain(node.children)}`, { color: "#6b7280" }));
+        return;
+      case "star":
+        body.push(textComp(`★ ${inlinePlain(node.children)}`, { weight: "bold", color: theme.primary }));
+        return;
+      case "signoff":
+        body.push(textComp(`— ${inlinePlain(node.children)}`, { align: "end", color: "#6b7280" }));
+        return;
+      case "spoiler":
+        body.push(textComp(`👀 ${inlinePlain(node.children)}`));
+        return;
+      case "continued":
+        body.push(textComp(`${inlinePlain(node.children)} …`, { color: "#9ca3af" }));
+        return;
+      case "tags":
+        body.push(textComp(node.tags.map((t) => `#${t}`).join("  "), { color: theme.primary, size: "sm", weight: "bold" }));
+        return;
+      case "code-block":
+        body.push(textComp(node.text, { size: "sm" }));
+        return;
+      default:
+        if (node.block) inner(node.children);
+        else if (node.children) body.push(inl(node.children));
+    }
+  };
+
+  const collect = (nodes) => {
+    const saved = body.length;
+    (nodes || []).forEach(push);
+    return body.splice(saved);
+  };
+  const box = (bg, contents) => ({
+    type: "box", layout: "vertical", spacing: "sm",
+    backgroundColor: bg, cornerRadius: "lg", paddingAll: "14px",
+    contents: contents.length ? contents : [textComp(" ")],
+  });
+  const priceBox = (node, th) => ({
+    type: "box", layout: "horizontal",
+    contents: [
+      textComp(`💰 ${node.label}`, { flex: 3 }),
+      textComp(`${node.original ? node.original + " → " : ""}${node.amount || ""}`, { flex: 2, align: "end", weight: "bold", color: th.primary }),
+    ],
+  });
+
+  doc.children.forEach(push);
+
+  const bubble = {
+    type: "bubble",
+    body: { type: "box", layout: "vertical", spacing: "md", contents: body.length ? body : [textComp(" ")] },
+  };
+  if (footerButtons.length) {
+    bubble.footer = { type: "box", layout: "vertical", spacing: "sm", contents: footerButtons };
+  }
+  return bubble;
+}
+
+function renderLineMessage(doc, options = {}) {
+  return {
+    type: "flex",
+    altText: options.altText || "CueMark message",
+    contents: renderLineFlex(doc, options),
+  };
+}
+
+const SAMPLES={
+"預約確認":"@主題 玫瑰\n@比例 雜誌\n@@ 預約已確認，我們明天見\n顧客: {{顧客姓名}}\n時間: 12/25（五）14:00\n項目: 剪髮＋護髮\n金額: ==紅:NT$1,280==\n%% 年末感恩祭，全館 8 折\n注意: 如需改期，請提前一天告知\n// 員工備註：客人怕吵\n[按鈕:確認預約](https://example.com/confirm) [按鈕:改期](postback:reschedule)",
+"活動公告":"@@@\n年末感恩祭開跑\n@@@\n%% 全館 8 折，再送深層護髮一次\n$$$\n剪髮 NT$1,000 → NT$800\n染髮 NT$2,700 → NT$2,160\n$$$\n&& 平日再 95 折 | 會員點數雙倍\n!! 名額有限，請提前三天預約\n[按鈕:立即預約](https://example.com/book)",
+"English":"@theme ocean\n@scale magazine\n@@ Booking confirmed\ncustomer: Amy Wang\ntime: Fri, Dec 25, 2:00 PM\namount: ==red:NT$1,280==\nnote: Please reschedule a day ahead\n[button:Confirm](https://example.com/confirm)",
+"العربية":"@السمة وردي\n@@ تأكيد الحجز\nالوقت: ٢٥ ديسمبر ١٤:٠٠\nالمبلغ: ==أحمر:95 ر.س==\nملاحظة: غيّري الموعد قبل يوم\n[زر:تأكيد الحجز](https://example.com/confirm)",
+"段落排版":">> 這是我做過最滿意的髮型\n\n::導言 年末感恩祭，感謝一路陪伴的妳。\n\n::首字放大 這一年，我們一起變美了十二次。\n\n:::兩欄\n平日優惠\n|||\n會員點數雙倍\n:::\n\n-# 活動條款以店內公告為準\n\n---\n\n::置中 ==漸層+特大:全館 8 折==\n\n;; 剪髮；染髮；護髮"
+};
+const themeSel=document.getElementById("theme"),scaleSel=document.getElementById("scale"),sampleSel=document.getElementById("sample"),src=document.getElementById("src");
+for(const k of Object.keys(THEMES)){const o=document.createElement("option");o.value=k;o.textContent="主題 "+k;themeSel.appendChild(o);}
+for(const k of Object.keys(SCALES)){const o=document.createElement("option");o.value=k;o.textContent="比例 "+k;scaleSel.appendChild(o);}
+for(const k of Object.keys(SAMPLES)){const o=document.createElement("option");o.value=k;o.textContent="範例："+k;sampleSel.appendChild(o);}
+themeSel.value="rose";scaleSel.value="magazine";src.value=SAMPLES["預約確認"];
+function render(){
+  const doc=parse(src.value,{vars:{customer_name:"王小美"}});
+  const opts={theme:themeSel.value,scale:scaleSel.value};
+  document.getElementById("preview").innerHTML=renderHtml(doc,opts);
+  document.getElementById("plain").textContent=renderPlain(doc);
+  document.getElementById("flex").textContent=JSON.stringify(renderLineMessage(doc,opts),null,2);
+  document.getElementById("warn").textContent=doc.warnings.length?("⚠️ 未代入變數："+doc.warnings.map(w=>w.variable).join("、")):"";
+}
+sampleSel.addEventListener("change",()=>{src.value=SAMPLES[sampleSel.value];render();});
+themeSel.addEventListener("change",render);scaleSel.addEventListener("change",render);
+src.addEventListener("input",render);render();
+</script></body></html>

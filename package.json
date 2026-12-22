@@ -1,0 +1,59 @@
+{
+  "description": "CueMark — Markdown-based chat typesetting. Write plain, send gorgeous. Parses to AST, renders HTML / LINE Flex / plain text. Multilingual keywords (24 languages).",
+  "engines": {
+    "node": ">=18"
+  },
+  "exports": {
+    ".": {
+      "types": "./src/index.d.ts",
+      "default": "./src/index.js"
+    },
+    "./aliases": "./src/aliases.js",
+    "./themes": "./src/themes.js",
+    "./package.json": "./package.json"
+  },
+  "keywords": [
+    "markdown",
+    "chat",
+    "typesetting",
+    "line",
+    "line-flex",
+    "flex-message",
+    "i18n",
+    "multilingual",
+    "rtl",
+    "template",
+    "beauty",
+    "booking"
+  ],
+  "license": "MIT",
+  "main": "src/index.js",
+  "name": "cuemark-md",
+  "scripts": {
+    "demo": "node examples/demo.js",
+    "test": "node --test",
+    "prepublishOnly": "npm test"
+  },
+  "type": "module",
+  "version": "0.1.1",
+  "author": "Petro Chang",
+  "types": "src/index.d.ts",
+  "files": [
+    "src",
+    "README.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
+  "sideEffects": false,
+  "publishConfig": {
+    "access": "public"
+  },
+  "homepage": "https://github.com/petrogo/cuemark-md#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/petrogo/cuemark-md.git"
+  },
+  "bugs": {
+    "url": "https://github.com/petrogo/cuemark-md/issues"
+  }
+}
